@@ -7,53 +7,34 @@ Original file is located at
     https://colab.research.google.com/drive/1KfJrcf3bzYZY5GauMtqKFv009MEpZGJW
 """
 
-import pandas as pd
+def clean_items(items, products):
+    clean_orders = pd.read_csv('orders_clean.csv')
 
-items = pd.read_csv('order_items_large.csv')
-clean_orders = pd.read_csv('orders_clean_whole.csv')
-products = pd.read_csv('products_large.csv')
-items['quantity'] = pd.to_numeric(items['quantity'], errors='coerce')
+    # ensure all quantities are numeric
+    items['quantity'] = pd.to_numeric(items['quantity'], errors='coerce')
 
-# remove invalid rows
-invalid_count = items['quantity'].isna().sum()
-items = items.dropna(subset=['quantity']).copy()
+    # remove invalid rows
+    items = items.dropna(subset=['quantity']).copy()
 
-# fix the negatives -- use absolute val
-neg_count = (items['quantity'] < 0).sum()
-items['quantity'] = items['quantity'].abs()
-
-# remove duplicate items
-dupes_count = items.duplicated(
-    subset=['order_id', 'product_id', 'quantity']
-).sum()
-items = items.drop_duplicates(
-    subset=['order_id', 'product_id', 'quantity'],
-    keep='first'
-)
-
-# remove items with a order ID that doesnt exist
-init_count = len(items)
-items = items[
-    items['order_id'].isin(clean_orders['order_id'])
-].copy()
-invalid_orders_count = init_count - len(items)
-
-# remove items with a product ID that doesnt exist
-init_count = len(items)
-items = items[
-    items['product_id'].isin(products['product_id'])
-].copy()
-invalid_products_removed = init_count - len(items)
+    # fix the negatives -- use absolute val
+    items['quantity'] = items['quantity'].abs()
 
 
-#info
-print("Final rows:", len(items))
-#neg check
-print("\nnegatives: ",
-      (items['quantity'] < 0).sum())
+    # remove duplicate items
+    items = items.drop_duplicates(
+        subset=['order_id', 'product_id', 'quantity'],
+        keep='first'
+    )
+
+    # remove items with a order ID that doesnt exist
+    items = items[
+        items['order_id'].isin(clean_orders['order_id'])
+    ].copy()
 
 
+    # write the now cleaned data to a file
+    output_name = 'clean_order_items.csv'
+    items.to_csv(output_name, index=False)
 
-output_name = 'clean_order_items.csv'
-items.to_csv(output_name, index=False)
+
 
