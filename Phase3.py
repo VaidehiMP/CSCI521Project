@@ -2,13 +2,22 @@ import difflib              # part of Python standard library
 import pandas as pd
 
 def clean_customers(df_customers):
+    # removes any possible negative id values
+    df_customers['customer_id'] = df_customers['customer_id'].abs()
+    # removes duplicates with same customer id
+    checks = ['customer_id']
+    df_customers = df_customers.drop_duplicates(checks)
+    # removes duplicates where every column is same besides the customer id
     checks = ['first_name', 'last_name', 'email', 'phone', 'city', 'state', 'zip_code', 'signup_date']
+    df_customers = df_customers.drop_duplicates(checks)
+    # capitalizes all the names
     df_customers['first_name'] = df_customers['first_name'].str.capitalize()
     df_customers['last_name'] = df_customers['last_name'].str.capitalize()
-    df_customers = df_customers.drop_duplicates(checks)
 
-    df_customers['email'] = df_customers['email'].fillna('N/A')
+    # put a filler value for email
+    df_customers['email'] = df_customers['email'].fillna("N/A")
 
+    # convert all states to their abbreviation
     states_map = {
         '(?i)^N.*Y.+': 'NY', '(?i)^A.*MA$': 'AL', '(?i)^A.*KA$': 'AK', '(?i)^A.*AS$': 'AR', '(?i)^C.*A$': 'CA',
         '(?i)^C.*O$': 'CO', '(?i)^C.*T$': 'CT', '(?i)^D': 'DE', '(?i)^F': 'FL', '(?i)^G': 'GA', '(?i)^H': 'HI',
@@ -22,11 +31,14 @@ def clean_customers(df_customers):
         '(?i)^W.*V.+': 'WV', '(?i)^W.*G$': 'WY',
     }
     df_customers['state'] = df_customers['state'].replace(states_map, regex=True)
-    
+
+    # write the now cleaned data to a file
     df_customers.to_csv('customers_large_clean.csv', index=False)
 
 def clean_items(items, products):
     clean_orders = pd.read_csv('orders_clean.csv')
+
+    # ensure all quantities are numeric
     items['quantity'] = pd.to_numeric(items['quantity'], errors='coerce')
 
     # remove invalid rows
@@ -60,6 +72,7 @@ def clean_items(items, products):
     ].copy()
     invalid_products_removed = init_count - len(items)
 
+    # write the now cleaned data to a file
     output_name = 'clean_order_items.csv'
     items.to_csv(output_name, index=False)
 
@@ -77,18 +90,17 @@ def clean_products(products):
     # Correcting typos
 
     # Category
-
     categories = ['Electronics', 'Home', 'Sports']
     products['category'] = products['category'].apply(
-        lambda x: min(categories, key= lambda y: difflib.SequenceMatcher(None, x, y).ratio())
-        if pd.notna(x) and min(difflib.SequenceMatcher(None, x, y).ratio() for y in categories) >= 0.8
+        lambda x: max(categories, key= lambda y: difflib.SequenceMatcher(None, x, y).ratio())
+        if pd.notna(x) and max(difflib.SequenceMatcher(None, x, y).ratio() for y in categories) >= 0.8
         else x
     )
     # Subcategory
     subcategories = ['Basic', 'General', 'Premium']
     products['subcategory'] = products['subcategory'].apply(
-        lambda x: min(subcategories, key= lambda y: difflib.SequenceMatcher(None, x, y).ratio())
-            if pd.notna(x) and min(difflib.SequenceMatcher(None, x, y).ratio() for y in subcategories) >= 0.8
+        lambda x: max(subcategories, key= lambda y: difflib.SequenceMatcher(None, x, y).ratio())
+            if pd.notna(x) and max(difflib.SequenceMatcher(None, x, y).ratio() for y in subcategories) >= 0.8
             else x
     )
 
@@ -161,11 +173,11 @@ def clean_orders(orders, items, products, customers):
     pd.to_datetime(orders.loc[:, "order_date"])
     pd.to_datetime(orders.loc[:, "ship_date"])
 
+    # write the now cleaned data to a file
     orders.to_csv("orders_clean.csv")
 
 def combine_tables(clean_customers_filename, clean_items_filename, clean_products_filename, clean_orders_filename):
-    folder = ""
-
+    # read in the four cleanec datasets
     orders = pd.read_csv(clean_orders_filename, dtype={
         "order_id": "string", "customer_id": "string"
     })
@@ -174,27 +186,33 @@ def combine_tables(clean_customers_filename, clean_items_filename, clean_product
     })
     customers = pd.read_csv(clean_customers_filename, dtype={
         "customer_id": "string"
-    })
+    }, keep_default_na=False, na_values=[''])
     products = pd.read_csv(clean_products_filename, dtype={
         "product_id": "string"
     })
 
+    # use left join to merge all four tables
     master = orders.merge(items, on="order_id", how="left", validate="one_to_many")
     master = master.merge(customers, on="customer_id", how="left", validate="many_to_one")
     master = master.merge(products, on="product_id", how="left", validate="many_to_one")
 
+    # write the now combined data to a file
     master.to_csv("orders_master.csv", index=False)
 
 def main():
+    # read in uncleaned data
     orders = pd.read_csv("Retail_Data_Cleaning_Project_Large/orders_large.csv")
     customers = pd.read_csv("Retail_Data_Cleaning_Project_Large/customers_large.csv")
     items = pd.read_csv("Retail_Data_Cleaning_Project_Large/order_items_large.csv")
     products = pd.read_csv("Retail_Data_Cleaning_Project_Large/products_large.csv")
+
+    # clean the four datasets
     clean_customers(customers)
     clean_products(products)
     clean_orders(orders, items, products, customers)
     clean_items(items, products)
 
+    #combine the datasets
     combine_tables("customers_large_clean.csv", "clean_order_items.csv", "clean_products_large.csv", "orders_clean.csv")
 
 main()
