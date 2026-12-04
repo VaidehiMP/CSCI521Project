@@ -2,8 +2,6 @@ import difflib              # part of Python standard library
 import pandas as pd
 
 def clean_customers(df_customers):
-    # removes any possible negative id values
-    df_customers['customer_id'] = df_customers['customer_id'].abs()
     # removes duplicates with same customer id
     checks = ['customer_id']
     df_customers = df_customers.drop_duplicates(checks)
@@ -35,42 +33,30 @@ def clean_customers(df_customers):
     # write the now cleaned data to a file
     df_customers.to_csv('customers_large_clean.csv', index=False)
 
-def clean_items(items, products):
+def clean_items(items):
     clean_orders = pd.read_csv('orders_clean.csv')
 
     # ensure all quantities are numeric
     items['quantity'] = pd.to_numeric(items['quantity'], errors='coerce')
 
     # remove invalid rows
-    invalid_count = items['quantity'].isna().sum()
     items = items.dropna(subset=['quantity']).copy()
 
     # fix the negatives -- use absolute val
-    neg_count = (items['quantity'] < 0).sum()
     items['quantity'] = items['quantity'].abs()
 
+
     # remove duplicate items
-    dupes_count = items.duplicated(
-        subset=['order_id', 'product_id', 'quantity']
-    ).sum()
     items = items.drop_duplicates(
         subset=['order_id', 'product_id', 'quantity'],
         keep='first'
     )
 
     # remove items with a order ID that doesnt exist
-    init_count = len(items)
     items = items[
         items['order_id'].isin(clean_orders['order_id'])
     ].copy()
-    invalid_orders_count = init_count - len(items)
 
-    # remove items with a product ID that doesnt exist
-    init_count = len(items)
-    items = items[
-        items['product_id'].isin(products['product_id'])
-    ].copy()
-    invalid_products_removed = init_count - len(items)
 
     # write the now cleaned data to a file
     output_name = 'clean_order_items.csv'
@@ -117,67 +103,79 @@ def clean_products(products):
     # Write back to file
     products.to_csv("clean_products_large.csv", index=False)
 
+def calculate_tax(orders, customers):
+    """
+    Calculate tax based on order's tax and sales amount, and customer's city
+    """
+    orders = orders.copy()
+    customers = customers[["customer_id", "city"]].copy()
+
+    orders["customer_id"] = orders["customer_id"].astype("string").str.strip()
+    customers["customer_id"] = customers["customer_id"].astype("string").str.strip()
+    orders[["sales_amount", "tax_amount"]] = orders[
+        ["sales_amount", "tax_amount"]
+    ].apply(pd.to_numeric, errors="coerce").fillna(0)
+
+    joined = orders.merge(customers, on="customer_id", how="left")
+    joined["city"] = joined["city"].fillna("(unmatched customer)")
+    totals = joined.groupby("city")[["sales_amount", "tax_amount"]].sum()
+
+    return (totals["tax_amount"] / totals["sales_amount"]).where(
+        totals["sales_amount"] != 0, 0
+    ).to_dict()
+
 def clean_orders(orders, items, products, customers):
-    # Calculate sales amount - get product price based on items w/ same order id
-    for i in range(len(items)):
-        o = items.loc[i, "order_id"]
-        if o >= len(orders):
-            continue
-        if orders.loc[orders["order_id"] == o, "sales_amount"].values[0] >= 0:
-            continue
-        p = items.loc[i, "product_id"]
-        if p >= len(products):
-            continue
-        amt = products.loc[products["product_id"] == p, "unit_price"].values[0]
-        amt *= items.loc[i, "quantity"]
-        orders.loc[orders["order_id"] == o, "sales_amount"] += amt
+    # Default shipping date to be the same date as the order date.
+    orders["order_date"] = pd.to_datetime(orders["order_date"])
+    orders["ship_date"] = pd.to_datetime(orders["ship_date"])
 
-    for i in range(len(orders)):
-        if orders.loc[i, "sales_amount"] < 0:
-            orders.loc[i, "sales_amount"] = 0
+    early_ship = orders["ship_date"] < orders["order_date"]
+    orders.loc[early_ship, "ship_date"] = orders.loc[early_ship, "order_date"]
 
-    # Calculate tax amount - city tax percentage * sales_amount
-    tax = {"Syracuse": 0.081, "Buffalo": 0.0812, "Rochester": 0.0814, "Albany": 0.0811, "Ithaca": 0.0812}
 
-    for i in range(len(orders)):
-        if orders.loc[i, "tax_amount"] >= 0:
-            continue
-        orders.loc[i, "tax_amount"] = 0
-        c = orders.loc[i, "customer_id"]
-        if c >= len(customers):
-            orders.drop(i, inplace=True)
-            continue
-        city = customers.loc[c, "city"]
-        orders.loc[i, "tax_amount"] = orders.loc[i, "sales_amount"] * tax[city]
+    # For all negative sales amount, summing up each order item’s quantity * unit price
+    # if product id is not found, their sales were recalculated using the known item prices
+    # treating missing prices as 0.
+    products["unit_price"] = pd.to_numeric(products["unit_price"])
+    items["quantity"] = pd.to_numeric(items["quantity"])
+    orders["sales_amount"] = pd.to_numeric(orders["sales_amount"])
 
-    # Address missing/incorrect values
-    for i in range(len(orders)):
-        # Orders need an order date
-        if pd.isna(orders.iloc[i, 2]):
-            # Set order date to ship date
-            orders.iloc[i, 2] = orders.iloc[i, 3]
-        # Ship date must come after order date
-        if orders.iloc[i, 2] > orders.iloc[i, 3]:
-            # If ship date before order date, make ship date same as order date
-            orders.iloc[i, 3] = orders.iloc[i, 2]
+    product_prices = products.set_index("product_id")["unit_price"]
+    items["line_total"] = items["quantity"] * items["product_id"].map(product_prices)
+    item_totals = items.groupby("order_id")["line_total"].sum()
 
-    # Drop any order whose customer_id does not exist in customer database
-    for c_id in orders["customer_id"]:
-        if c_id not in customers["customer_id"]:
-            orders = orders[orders["customer_id"] != c_id]
+    negative_sales = orders["sales_amount"] < 0
+    orders.loc[negative_sales, "sales_amount"] = (
+        orders.loc[negative_sales, "order_id"].map(item_totals).fillna(0).round(2)
+    )
 
-    # Remove any duplicates (outside of order_id)
-    orders.drop_duplicates(subset=["customer_id", "order_date", "ship_date", "sales_amount", "tax_amount", "discount"])
+    # fix negative tax amount
 
-    # Normalization - convert dates into datetime format
-    pd.to_datetime(orders.loc[:, "order_date"])
-    pd.to_datetime(orders.loc[:, "ship_date"])
+    city_tax_rates = calculate_tax(orders, customers)
 
-    # write the now cleaned data to a file
-    orders.to_csv("orders_clean.csv")
+    city_lookup = (
+        customers.drop_duplicates("customer_id", keep="last")
+        .set_index("customer_id")["city"]
+    )
+    orders["city"] = orders["customer_id"].map(city_lookup)
+
+    orders["sales_amount"] = pd.to_numeric(orders["sales_amount"])
+    orders["tax_amount"] = pd.to_numeric(orders["tax_amount"])
+    rates = orders["city"].map(city_tax_rates)
+    fix = (orders["tax_amount"] < 0) & rates.notna()
+
+    orders.loc[fix, "tax_amount"] = (orders.loc[fix, "sales_amount"] * rates[fix]).round(2)
+    orders = orders.drop(columns="city")
+
+    # delete all the rows where customer id is not found in customer's table.
+    customer_ids = customers["customer_id"]
+
+    orders = orders[orders["customer_id"].isin(customer_ids)].copy()
+
+    orders.to_csv("orders_clean.csv", index=False)
 
 def combine_tables(clean_customers_filename, clean_items_filename, clean_products_filename, clean_orders_filename):
-    # read in the four cleanec datasets
+    # read in the four cleaned datasets
     orders = pd.read_csv(clean_orders_filename, dtype={
         "order_id": "string", "customer_id": "string"
     })
@@ -210,7 +208,7 @@ def main():
     clean_customers(customers)
     clean_products(products)
     clean_orders(orders, items, products, customers)
-    clean_items(items, products)
+    clean_items(items)
 
     #combine the datasets
     combine_tables("customers_large_clean.csv", "clean_order_items.csv", "clean_products_large.csv", "orders_clean.csv")
