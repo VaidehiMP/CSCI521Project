@@ -33,7 +33,7 @@ def clean_customers(df_customers):
     # write the now cleaned data to a file
     df_customers.to_csv('customers_large_clean.csv', index=False)
 
-def clean_items(items):
+def clean_items(items, products):
     clean_orders = pd.read_csv('orders_clean.csv')
 
     # ensure all quantities are numeric
@@ -55,6 +55,11 @@ def clean_items(items):
     # remove items with a order ID that doesnt exist
     items = items[
         items['order_id'].isin(clean_orders['order_id'])
+    ].copy()
+
+    # remove items with a product ID that doesnt exist
+    items = items[
+        items['product_id'].isin(products['product_id'])
     ].copy()
 
 
@@ -174,6 +179,17 @@ def clean_orders(orders, items, products, customers):
 
     orders.to_csv("orders_clean.csv", index=False)
 
+def clean_orders_without_items():
+    clean_items = pd.read_csv("clean_order_items.csv")
+    clean_orders = pd.read_csv("orders_clean.csv")
+    # remove orders with a order ID that doesnt exist in the cleaned order items
+    # which means the orders have no items
+    clean_orders = clean_orders[
+        clean_orders['order_id'].isin(clean_items['order_id'])
+    ].copy()
+
+    clean_orders.to_csv("orders_clean.csv", index=False)
+
 def combine_tables(clean_customers_filename, clean_items_filename, clean_products_filename, clean_orders_filename):
     # read in the four cleaned datasets
     orders = pd.read_csv(clean_orders_filename, dtype={
@@ -208,7 +224,8 @@ def main():
     clean_customers(customers)
     clean_products(products)
     clean_orders(orders, items, products, customers)
-    clean_items(items)
+    clean_items(items, products)
+    clean_orders_without_items()
 
     #combine the datasets
     combine_tables("customers_large_clean.csv", "clean_order_items.csv", "clean_products_large.csv", "orders_clean.csv")
