@@ -2,6 +2,10 @@ import difflib              # part of Python standard library
 import pandas as pd
 
 def clean_customers(df_customers):
+    """
+    Clean the customers dataset
+    """
+
     # removes duplicates with same customer id
     checks = ['customer_id']
     df_customers = df_customers.drop_duplicates(checks)
@@ -34,6 +38,10 @@ def clean_customers(df_customers):
     df_customers.to_csv('customers_large_clean.csv', index=False)
 
 def clean_items(items, products):
+    """
+    Clean the order items dataset
+    """
+
     clean_orders = pd.read_csv('orders_clean.csv')
 
     # ensure all quantities are numeric
@@ -68,6 +76,10 @@ def clean_items(items, products):
     items.to_csv(output_name, index=False)
 
 def clean_products(products):
+    """
+    Clean the products dataset
+    """
+
     # Standardizing capitalization
 
     # Category
@@ -76,7 +88,6 @@ def clean_products(products):
     products['subcategory'] = products['subcategory'].str.capitalize()
     # Brand
     products['brand'] = (products['brand'].str[:1].str.upper() + products['brand'].str[1:-1].str.lower() + products['brand'].str[-1:].str.upper())
-
 
     # Correcting typos
 
@@ -94,7 +105,6 @@ def clean_products(products):
             if pd.notna(x) and max(difflib.SequenceMatcher(None, x, y).ratio() for y in subcategories) >= 0.8
             else x
     )
-
 
     # Correcting negative prices
     products['unit_price'] = products['unit_price'].abs()
@@ -130,6 +140,10 @@ def calculate_tax(orders, customers):
     ).to_dict()
 
 def clean_orders(orders, items, products, customers):
+    """
+    Clean the orders dataset before the order items are cleaned
+    """
+
     # Default shipping date to be the same date as the order date.
     orders["order_date"] = pd.to_datetime(orders["order_date"])
     orders["ship_date"] = pd.to_datetime(orders["ship_date"])
@@ -180,6 +194,9 @@ def clean_orders(orders, items, products, customers):
     orders.to_csv("orders_clean.csv", index=False)
 
 def clean_orders_without_items():
+    """
+    Clean the orders dataset based on the cleaned order items
+    """
     clean_items = pd.read_csv("clean_order_items.csv")
     clean_orders = pd.read_csv("orders_clean.csv")
     # remove orders with a order ID that doesnt exist in the cleaned order items
@@ -191,6 +208,10 @@ def clean_orders_without_items():
     clean_orders.to_csv("orders_clean.csv", index=False)
 
 def combine_tables(clean_customers_filename, clean_items_filename, clean_products_filename, clean_orders_filename):
+    """
+    Combine all four datasets, keeping only valid orders
+    """
+
     # read in the four cleaned datasets
     orders = pd.read_csv(clean_orders_filename, dtype={
         "order_id": "string", "customer_id": "string"
@@ -214,6 +235,10 @@ def combine_tables(clean_customers_filename, clean_items_filename, clean_product
     master.to_csv("orders_master.csv", index=False)
 
 def main():
+    """
+    Clean the four datasets and combine them into a master table
+    """
+
     # read in uncleaned data
     orders = pd.read_csv("Retail_Data_Cleaning_Project_Large/orders_large.csv")
     customers = pd.read_csv("Retail_Data_Cleaning_Project_Large/customers_large.csv")
@@ -223,8 +248,10 @@ def main():
     # clean the four datasets
     clean_customers(customers)
     clean_products(products)
+    # cleans the orders given unclean items which need cleaned orders to clean
     clean_orders(orders, items, products, customers)
     clean_items(items, products)
+    # remove orders without order items
     clean_orders_without_items()
 
     #combine the datasets
